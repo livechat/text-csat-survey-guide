@@ -165,7 +165,7 @@ Logs carry chat, thread and customer IDs, but never emails, tokens or comments.
 | `PUBLIC_URL`            | Yes      | —                                  | Public HTTPS address of the service, used in the email links.                                                       |
 | `SURVEY_DELAY`          | No       | `30m`                              | Wait after a conversation ends before checking for a rating. Use `s`, `m` or `h`.                                   |
 | `SURVEY_FREQUENCY_DAYS` | No       | `30`                               | Don't survey the same customer again within this many days. `0` turns the limit off.                                |
-| `LINK_TTL_DAYS`         | No       | `30`                               | How long the links in a survey email stay valid.                                                                    |
+| `LINK_TTL_DAYS`         | No       | `30`                               | How long the links in a survey email stay valid. At least `1`.                                                      |
 | `DRY_RUN`               | No       | `false`                            | `true` logs which conversations would be surveyed, sends no email and writes nothing to Text.                       |
 | `HOST_PORT`             | No       | `8080`                             | Port Docker Compose binds on your machine.                                                                          |
 | `PORT`                  | No       | `8080`                             | Port the service listens on inside the container. Docker Compose sets it.                                           |

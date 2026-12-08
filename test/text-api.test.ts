@@ -10,7 +10,7 @@ test("getChat asks for the thread that ended and reads its rating and the custom
       thread: { properties: { rating: { score: 0 } } },
       users: [
         { id: "agent@example.com", type: "agent" },
-        { id: "u1", type: "customer", email: "A@B.com" },
+        { id: "u1", type: "customer", email: " A@B.com " },
       ],
     },
   }));
@@ -75,4 +75,14 @@ test("an API error carries the path and status, never the token or the response 
   assert.ok(err instanceof HttpError);
   assert.equal(err.status, 403);
   assert.equal(err.message, "/agent/action/get_chat: HTTP 403");
+});
+
+test("an API redirect is an error, so the request body never goes to another host", async (t) => {
+  const elsewhere = await mockApi(t);
+  const api = await mockApi(t, () => ({ status: 307, headers: { location: `${elsewhere.url}/agent/action/get_chat` } }));
+  const err = await getChat(testConfig({ textApiUrl: api.url }), "C1", "T1").catch((e) => e);
+
+  assert.ok(err instanceof HttpError);
+  assert.equal(err.status, 307);
+  assert.equal(elsewhere.calls.length, 0);
 });

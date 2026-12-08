@@ -22,9 +22,11 @@ export async function handleWebhook(app: App, request: IncomingMessage, response
     sendStatus(response, status);
   }
 
+  const body = await readBody(request);
+  if (body === null) return reject(413);
   let webhook: Webhook;
   try {
-    webhook = JSON.parse(await readBody(request));
+    webhook = JSON.parse(body);
   } catch {
     return reject(400);
   }

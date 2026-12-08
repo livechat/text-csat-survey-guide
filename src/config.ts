@@ -36,7 +36,7 @@ export function loadConfig(env: Env): Config {
     publicUrl: withoutTrailingSlash(required(env, "PUBLIC_URL")),
     surveyDelayMs: duration(env, "SURVEY_DELAY", "30m"),
     frequencyDays: wholeNumber(env, "SURVEY_FREQUENCY_DAYS", 30),
-    linkTtlDays: wholeNumber(env, "LINK_TTL_DAYS", 30),
+    linkTtlDays: wholeNumber(env, "LINK_TTL_DAYS", 30, 1),
     dryRun: dryRun === "true",
     port: wholeNumber(env, "PORT", 8080),
     stateFile: env.STATE_FILE || "/data/state.json",
@@ -52,9 +52,10 @@ function required(env: Env, name: string): string {
   return value;
 }
 
-function wholeNumber(env: Env, name: string, fallback: number): number {
+function wholeNumber(env: Env, name: string, fallback: number, min = 0): number {
   const value = Number(env[name] || fallback);
-  if (!Number.isInteger(value) || value < 0) throw new Error(`${name} must be a whole number`);
+  if (!Number.isInteger(value)) throw new Error(`${name} must be a whole number`);
+  if (value < min) throw new Error(`${name} must be at least ${min}`);
   return value;
 }
 

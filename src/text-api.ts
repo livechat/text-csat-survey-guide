@@ -20,7 +20,7 @@ export async function getChat(config: Config, chatId: string, threadId: string):
     // A rated conversation has a score: 1 for good, 0 for bad.
     rated: typeof chat.thread?.properties?.rating?.score === "number",
     customerId: customer?.id,
-    email: customer?.email?.toLowerCase(),
+    email: customer?.email?.trim().toLowerCase(),
   };
 }
 

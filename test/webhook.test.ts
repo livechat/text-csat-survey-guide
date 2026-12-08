@@ -63,3 +63,10 @@ test("other webhook actions are accepted and ignored", async (t) => {
   assert.equal((await send(webhook({ action: "incoming_chat" }))).status, 204);
   assert.deepEqual(app.state.pending, {});
 });
+
+test("a webhook body over 64 KiB is refused without being read whole", async (t) => {
+  const { app, logs, send } = await setup(t);
+  assert.equal((await send(webhook({ padding: "x".repeat(70_000) }))).status, 413);
+  assert.deepEqual(app.state.pending, {});
+  assert.deepEqual(logs, [{ msg: "webhook_rejected", status: 413 }]);
+});

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { App } from "./app.ts";
-import { readBody, sendHtml } from "./http.ts";
+import { readBody, sendHtml, sendStatus } from "./http.ts";
 import { checkScoreLink, scoreSignature } from "./links.ts";
 import { linkProblemPage, maxComment, messagePage, notFoundPage, ratingPage } from "./pages.ts";
 import { saveCsat } from "./text-api.ts";
@@ -28,7 +28,9 @@ export function showRatingPage(app: App, url: URL, response: ServerResponse) {
 // POST /rate: the customer submitted the form. Saves the answer to the customer in Text.
 export async function saveRating(app: App, request: IncomingMessage, response: ServerResponse) {
   const { config, state, log } = app;
-  const form = new URLSearchParams(await readBody(request));
+  const body = await readBody(request);
+  if (body === null) return sendStatus(response, 413);
+  const form = new URLSearchParams(body);
   const threadId = form.get("thread") ?? "";
   const score = Number(form.get("score"));
   const expires = Number(form.get("expires"));

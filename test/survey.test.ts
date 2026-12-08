@@ -82,11 +82,11 @@ test("a conversation isn't checked before its delay has passed", async (t) => {
 });
 
 test("a temporary error or a wrong API key is retried on the next run with the same idempotency key", async (t) => {
-  const { app, logs, emails } = await setup(t, { emailStatuses: [500, 429, 401] });
+  const { app, logs, emails } = await setup(t, { emailStatuses: [500, 429, 408, 401] });
 
-  for (let run = 0; run < 4; run++) await sendDueSurveys(app, now);
+  for (let run = 0; run < 5; run++) await sendDueSurveys(app, now);
 
-  assert.deepEqual(logs.map((l) => l.msg), ["retrying", "retrying", "retrying", "surveyed"]);
+  assert.deepEqual(logs.map((l) => l.msg), ["retrying", "retrying", "retrying", "retrying", "surveyed"]);
   assert.equal(logs[0].error, "Error: /emails: HTTP 500");
   assert.deepEqual(new Set(emails().map((e) => e.headers["idempotency-key"])), new Set(["csat-T1"]));
 });

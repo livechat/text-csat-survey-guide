@@ -6,7 +6,7 @@ import { loadState } from "../src/state.ts";
 
 type Test = { after: (fn: () => unknown) => void };
 export type Call = { path: string; body: any; headers: IncomingHttpHeaders };
-type Reply = { status?: number; json?: unknown };
+type Reply = { status?: number; json?: unknown; headers?: Record<string, string> };
 
 // A local HTTP server standing in for Text, the CDP and Resend. It records every request it gets.
 export async function mockApi(t: Test, reply: (path: string, body: any) => Reply = () => ({})) {
@@ -17,8 +17,8 @@ export async function mockApi(t: Test, reply: (path: string, body: any) => Reply
     const path = request.url ?? "";
     const body = raw ? JSON.parse(raw) : undefined;
     calls.push({ path, body, headers: request.headers });
-    const { status = 200, json = {} } = reply(path, body);
-    response.writeHead(status, { "content-type": "application/json" });
+    const { status = 200, json = {}, headers = {} } = reply(path, body);
+    response.writeHead(status, { "content-type": "application/json", ...headers });
     response.end(JSON.stringify(json));
   });
   const url = await listen(t, server);

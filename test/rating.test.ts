@@ -156,3 +156,9 @@ test("healthz answers 204 and unknown paths 404", async (t) => {
   assert.equal((await fetch(`${base}/healthz`)).status, 204);
   assert.equal((await fetch(`${base}/nope`)).status, 404);
 });
+
+test("a rating form over 64 KiB is refused and saves nothing", async (t) => {
+  const { cdp, submit } = await setup(t);
+  assert.equal((await submit({ score: 4, comment: "x".repeat(70_000) })).status, 413);
+  assert.equal(cdp.calls.length, 0);
+});

@@ -53,10 +53,10 @@ async function surveyConversation(app: App, chatId: string, threadId: string, du
   log("surveyed", { ...ids, customer_id: chat.customerId });
 }
 
-// Worth trying again on the next run: network errors, rate limits (429), server errors (5xx), and
-// a wrong API key (401), which can be fixed in .env. Other 4xx answers, such as an unknown chat or
-// an address Resend refuses, won't change.
+// Worth trying again on the next run: network errors, timeouts (408), rate limits (429), server
+// errors (5xx), and a wrong API key (401), which can be fixed in .env. Other answers, such as an
+// unknown chat or an address Resend refuses, won't change.
 function canRetry(err: unknown): boolean {
   if (!(err instanceof HttpError)) return true;
-  return err.status === 401 || err.status === 429 || err.status >= 500;
+  return [401, 408, 429].includes(err.status) || err.status >= 500;
 }

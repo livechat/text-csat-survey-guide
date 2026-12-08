@@ -46,4 +46,5 @@ test("loadConfig reads durations and rejects bad values", () => {
   assert.throws(() => loadConfig({ ...env, SURVEY_DELAY: "30" }), /SURVEY_DELAY/);
   assert.throws(() => loadConfig({ ...env, SURVEY_FREQUENCY_DAYS: "two" }), /SURVEY_FREQUENCY_DAYS/);
   assert.throws(() => loadConfig({ ...env, LINK_TTL_DAYS: "-1" }), /LINK_TTL_DAYS/);
+  assert.throws(() => loadConfig({ ...env, LINK_TTL_DAYS: "0" }), /LINK_TTL_DAYS must be at least 1/);
 });
