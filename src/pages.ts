@@ -5,13 +5,10 @@ export const question = "How satisfied were you with your recent chat with us?";
 export const scoreLabels = ["Very poor", "Poor", "Okay", "Good", "Very good"];
 export const maxComment = 2000;
 
+const htmlEntities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
 export function escapeHtml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+  return text.replace(/[&<>"']/g, (char) => htmlEntities[char]);
 }
 
 export function ratingPage(form: { threadId: string; score: number; expires: number; signatures: string[] }): string {
