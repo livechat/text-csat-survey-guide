@@ -1,12 +1,65 @@
-const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-
-export function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => entities[c]);
-}
+// The HTML pages the customer sees. Every value that comes from a request is escaped.
 
 // Shared with the survey email, so the email and the rating page ask the same thing.
 export const question = "How satisfied were you with your recent chat with us?";
 export const scoreLabels = ["Very poor", "Poor", "Okay", "Good", "Very good"];
+export const maxComment = 2000;
+
+export function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+export function ratingPage(form: { threadId: string; score: number; expires: number; signatures: string[] }): string {
+  const options = scoreLabels.map((label, i) => {
+    const score = i + 1;
+    const checked = score === form.score ? " checked" : "";
+    return `<label><input type="radio" name="score" value="${score}"${checked}> ${score} – ${label}</label>`;
+  });
+  const signatures = form.signatures.map((signature, i) => `<input type="hidden" name="signature${i + 1}" value="${signature}">`);
+
+  return layout(
+    "How was your chat?",
+    `<form method="post" action="/rate">
+<input type="hidden" name="thread" value="${escapeHtml(form.threadId)}">
+<input type="hidden" name="expires" value="${form.expires}">
+${signatures.join("\n")}
+<fieldset>
+<legend>${question}</legend>
+${options.join("\n")}
+</fieldset>
+<label for="comment">Anything you'd like to add? (optional)</label>
+<textarea id="comment" name="comment" maxlength="${maxComment}"></textarea>
+<button type="submit">Send</button>
+</form>`,
+  );
+}
+
+// query is the signed query string of the unsubscribe link, such as "?thread=…&signature=…".
+export function unsubscribePage(query: string): string {
+  return layout(
+    "Unsubscribe",
+    `<p>Stop receiving satisfaction surveys after your chats?</p>
+<form method="post" action="/unsubscribe${escapeHtml(query)}">
+<button type="submit">Unsubscribe</button>
+</form>`,
+  );
+}
+
+export function messagePage(title: string, text: string): string {
+  return layout(title, `<p>${escapeHtml(text)}</p>`);
+}
+
+export function linkProblemPage(problem: "invalid" | "expired"): string {
+  if (problem === "expired") return messagePage("Link expired", "This link has expired.");
+  return messagePage("Link not valid", "This link is not valid. Please use the link from your email.");
+}
+
+export const notFoundPage = messagePage("Survey not found", "We couldn't find this survey.");
 
 function layout(title: string, body: string): string {
   return `<!doctype html>
@@ -28,46 +81,4 @@ function layout(title: string, body: string): string {
 ${body}
 </body>
 </html>`;
-}
-
-// Opening the link only shows this page. The score is saved when the customer submits it,
-// because mailbox security scanners open every link in an email.
-export function ratePage(p: { thread: string; exp: string; score: number; sigs: string[] }): string {
-  const options = scoreLabels
-    .map((label, i) => {
-      const value = i + 1;
-      return `<label><input type="radio" name="score" value="${value}"${value === p.score ? " checked" : ""}> ${value} – ${label}</label>`;
-    })
-    .join("\n");
-  const sigs = p.sigs.map((sig, i) => `<input type="hidden" name="sig${i + 1}" value="${escapeHtml(sig)}">`).join("\n");
-  return layout(
-    "How was your chat?",
-    `<form method="post" action="/rate">
-<input type="hidden" name="thread" value="${escapeHtml(p.thread)}">
-<input type="hidden" name="exp" value="${escapeHtml(p.exp)}">
-${sigs}
-<fieldset>
-<legend>${question}</legend>
-${options}
-</fieldset>
-<label for="comment">Anything you'd like to add? (optional)</label>
-<textarea id="comment" name="comment" maxlength="2000"></textarea>
-<button type="submit">Send</button>
-</form>`,
-  );
-}
-
-export function messagePage(title: string, body: string): string {
-  return layout(title, `<p>${escapeHtml(body)}</p>`);
-}
-
-export function unsubscribePage(p: { thread: string; exp: string; sig: string }): string {
-  const q = new URLSearchParams({ thread: p.thread, exp: p.exp, sig: p.sig });
-  return layout(
-    "Unsubscribe",
-    `<p>Stop receiving satisfaction surveys after your chats?</p>
-<form method="post" action="/unsubscribe?${escapeHtml(q.toString())}">
-<button type="submit">Unsubscribe</button>
-</form>`,
-  );
 }

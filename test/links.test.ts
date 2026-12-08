@@ -1,69 +1,53 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  checkRate,
-  checkUnsubscribe,
-  linkExpiry,
-  rateSig,
-  rateUrl,
-  unsubscribeSig,
-  unsubscribeUrl,
-} from "../src/links.ts";
+import { checkScoreLink, scoreLink, scoreSignature, secretMatches, unsubscribeLink, unsubscribeSignature } from "../src/links.ts";
+import { testConfig } from "./helpers.ts";
 
-const secret = "s".repeat(32);
-const base = "https://example.test";
-const now = Date.UTC(2026, 11, 7);
-const exp = linkExpiry(now, 30);
+const config = testConfig();
+const secret = config.linkSecret;
+const inAnHour = Math.floor(Date.now() / 1000) + 3600;
 
-function query(url: string) {
-  return Object.fromEntries(new URL(url).searchParams);
+function check(url: string) {
+  const q = new URL(url).searchParams;
+  return checkScoreLink(secret, q.get("thread")!, Number(q.get("score")), Number(q.get("expires")), q.get("signature"));
 }
 
-test("linkExpiry is dueAt plus TTL in unix seconds", () => {
-  assert.equal(exp, Math.floor(now / 1000) + 30 * 86_400);
+test("a score link checks out", () => {
+  assert.equal(check(scoreLink(config, "T1", 4, inAnHour)), "ok");
 });
 
-test("a rate link round-trips", () => {
-  const url = rateUrl(base, secret, "T1", 4, exp);
-  assert.ok(url.startsWith(`${base}/rate?`));
-  assert.deepEqual(query(url), { thread: "T1", score: "4", exp: String(exp), sig: rateSig(secret, "T1", 4, exp) });
-  assert.equal(checkRate(secret, query(url), now), "ok");
+test("a score link with a changed thread, score or expiry is invalid", () => {
+  const signature = scoreSignature(secret, "T1", 4, inAnHour);
+  assert.equal(checkScoreLink(secret, "T2", 4, inAnHour, signature), "invalid");
+  assert.equal(checkScoreLink(secret, "T1", 5, inAnHour, signature), "invalid");
+  assert.equal(checkScoreLink(secret, "T1", 4, inAnHour + 1, signature), "invalid");
 });
 
-test("a rate link with a changed thread, score or expiry is invalid", () => {
-  const q = query(rateUrl(base, secret, "T1", 5, exp));
-  assert.equal(checkRate(secret, { ...q, thread: "T2" }, now), "invalid");
-  assert.equal(checkRate(secret, { ...q, score: "1" }, now), "invalid");
-  assert.equal(checkRate(secret, { ...q, exp: String(exp + 1) }, now), "invalid");
+test("a score outside 1 to 5, or a missing signature, is invalid", () => {
+  for (const score of [0, 6, Number.NaN]) {
+    assert.equal(checkScoreLink(secret, "T1", score, inAnHour, scoreSignature(secret, "T1", score, inAnHour)), "invalid");
+  }
+  assert.equal(checkScoreLink(secret, "T1", 4, inAnHour, null), "invalid");
 });
 
-test("a malformed rate link is invalid", () => {
-  const q = query(rateUrl(base, secret, "T1", 3, exp));
-  assert.equal(checkRate(secret, { ...q, sig: "zz" }, now), "invalid");
-  assert.equal(checkRate(secret, { ...q, sig: q.sig.slice(2) }, now), "invalid");
-  assert.equal(checkRate(secret, { ...q, sig: undefined }, now), "invalid");
-  assert.equal(checkRate(secret, { ...q, thread: undefined }, now), "invalid");
-  for (const score of ["0", "6", "2.5", "abc"]) {
-    assert.equal(checkRate(secret, { ...q, score, sig: rateSig(secret, "T1", Number(score), exp) }, now), "invalid");
+test("a correctly signed score link past its expiry is expired", () => {
+  const anHourAgo = inAnHour - 7200;
+  assert.equal(checkScoreLink(secret, "T1", 4, anHourAgo, scoreSignature(secret, "T1", 4, anHourAgo)), "expired");
+});
+
+test("the unsubscribe link carries the thread's unsubscribe signature, which no score link has", () => {
+  const q = new URL(unsubscribeLink(config, "T1")).searchParams;
+  assert.equal(q.get("signature"), unsubscribeSignature(secret, "T1"));
+  for (let score = 1; score <= 5; score++) {
+    assert.notEqual(unsubscribeSignature(secret, "T1"), scoreSignature(secret, "T1", score, inAnHour));
   }
 });
 
-test("a correctly signed rate link past its expiry is expired", () => {
-  const q = query(rateUrl(base, secret, "T1", 3, exp));
-  assert.equal(checkRate(secret, q, (exp + 1) * 1000), "expired");
-});
-
-test("an unsubscribe link round-trips and rejects tampering and expiry", () => {
-  const url = unsubscribeUrl(base, secret, "T1", exp);
-  const q = query(url);
-  assert.ok(url.startsWith(`${base}/unsubscribe?`));
-  assert.equal(q.sig, unsubscribeSig(secret, "T1", exp));
-  assert.equal(checkUnsubscribe(secret, q, now), "ok");
-  assert.equal(checkUnsubscribe(secret, { ...q, thread: "T2" }, now), "invalid");
-  assert.equal(checkUnsubscribe(secret, q, (exp + 1) * 1000), "expired");
-});
-
-test("a rate signature never verifies as an unsubscribe signature", () => {
-  const q = query(rateUrl(base, secret, "T1", 3, exp));
-  assert.equal(checkUnsubscribe(secret, { thread: "T1", exp: q.exp, sig: q.sig }, now), "invalid");
+test("secretMatches rejects anything but the exact string, without throwing", () => {
+  assert.equal(secretMatches("abc", "abc"), true);
+  assert.equal(secretMatches("abc", "abd"), false);
+  assert.equal(secretMatches("abc", "ab"), false);
+  assert.equal(secretMatches("abc", "äb"), false); // same length in characters, not in bytes
+  assert.equal(secretMatches("abc", undefined), false);
+  assert.equal(secretMatches("abc", 123), false);
 });
