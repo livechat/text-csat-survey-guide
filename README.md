@@ -10,14 +10,14 @@ The sample runs locally. It isn't built for production; see [Limits of this samp
 
 After the delay, a conversation is skipped, and the log says why, when:
 
-| Reason              | Meaning                                                                                                                                                        |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rated`             | The closed thread has a rating (`rating.score`).                                                                                                               |
-| `no_email`          | Text has no email for the chat's customer.                                                                                                                     |
-| `unsubscribed`      | The customer unsubscribed from these surveys.                                                                                                                  |
-| `recently_surveyed` | The customer got a survey within `SURVEY_FREQUENCY_DAYS`.                                                                                                      |
-| `fetch_failed`      | Text rejected the chat request, so retrying won't help. `404`: the chat doesn't exist. `403`: the token lacks `chats--all:ro`.                                 |
-| `send_failed`       | Resend rejected the email, so retrying won't help. `422`: an invalid address. `403`: the sender may not send to this address (see [step 4](#4-set-up-resend)). |
+| Reason              | Meaning                                                   |
+| ------------------- | --------------------------------------------------------- |
+| `rated`             | The closed thread has a rating (`rating.score`).          |
+| `no_email`          | Text has no email for the chat's customer.                |
+| `unsubscribed`      | The customer unsubscribed from these surveys.             |
+| `recently_surveyed` | The customer got a survey within `SURVEY_FREQUENCY_DAYS`. |
+
+When Text or Resend refuses a request and retrying won't help, the conversation is dropped and logged as `failed`. Its `error` names the API and the status, for example `/emails: HTTP 403` (the sender may not send to this address, see [step 4](#4-set-up-resend)) or `/agent/action/get_chat: HTTP 403` (the token lacks `chats--all:ro`).
 
 Every other conversation gets one email. A webhook that arrives twice doesn't send a second email: the service queues each thread once, and Resend gets the thread ID as the `Idempotency-Key`. A customer who comes back to the same chat can be surveyed again once `SURVEY_FREQUENCY_DAYS` have passed.
 
@@ -126,7 +126,7 @@ When the dry run looks right, set `DRY_RUN=false` and restart with `docker compo
 
 For a quicker test, set `SURVEY_DELAY=1m`.
 
-If closing a chat logs nothing, check that the chat has ended, and that the webhook in **Settings → API access → Webhooks** points at your current tunnel address. The customer's email comes from the chat, for example a pre-chat form that asks for it; without one, the conversation is skipped with `no_email`. While `RESEND_FROM` uses `onboarding@resend.dev`, any other address is skipped with `send_failed` and `status` `403`, so use your Resend account's email on the test chat.
+If closing a chat logs nothing, check that the chat has ended, and that the webhook in **Settings → API access → Webhooks** points at your current tunnel address. The customer's email comes from the chat, for example a pre-chat form that asks for it; without one, the conversation is skipped with `no_email`. While `RESEND_FROM` uses `onboarding@resend.dev`, any other address is logged as `failed` with `/emails: HTTP 403`, so use your Resend account's email on the test chat.
 
 Stop the service with `docker compose down`. Its state stays in the `csat-data` volume; `docker compose down --volumes` deletes it.
 
@@ -134,21 +134,22 @@ Stop the service with `docker compose down`. Its state stays in the `csat-data` 
 
 The service writes one JSON line per event:
 
-| Message            | When                                                                                                                                                                         |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listening`        | The service started.                                                                                                                                                         |
-| `webhook_rejected` | A webhook was refused; `status` `401` means `TEXT_WEBHOOK_SECRET` isn't the webhook's secret key.                                                                            |
-| `queued`           | A closed conversation was received; it's checked after `SURVEY_DELAY`.                                                                                                       |
-| `skipped`          | The conversation gets no survey; `reason` says why (see the table above).                                                                                                    |
-| `would_survey`     | Dry run: this conversation would get a survey.                                                                                                                               |
-| `surveyed`         | The survey email was sent.                                                                                                                                                   |
-| `retrying`         | Text or Resend had a temporary error; the conversation is retried on the next check. `status` `401` means the Text token or the Resend key is wrong: fix `.env` and restart. |
-| `saved`            | A customer submitted a score, and it was saved to Text.                                                                                                                      |
-| `save_failed`      | Saving the score to Text failed; the customer is asked to try again.                                                                                                         |
-| `unsubscribed`     | A customer unsubscribed.                                                                                                                                                     |
-| `startup_failed`   | A setting is missing or invalid, or a CSAT property doesn't exist.                                                                                                           |
-| `tick_failed`      | A scheduler check failed unexpectedly; the next check runs as usual.                                                                                                         |
-| `request_failed`   | A request to the service failed unexpectedly and got HTTP `500`.                                                                                                             |
+| Message            | When                                                                                                                                                                                          |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listening`        | The service started.                                                                                                                                                                          |
+| `webhook_rejected` | A webhook was refused; `status` `401` means `TEXT_WEBHOOK_SECRET` isn't the webhook's secret key.                                                                                             |
+| `queued`           | A closed conversation was received; it's checked after `SURVEY_DELAY`.                                                                                                                        |
+| `skipped`          | The conversation gets no survey; `reason` says why (see the table above).                                                                                                                     |
+| `would_survey`     | Dry run: this conversation would get a survey.                                                                                                                                                |
+| `surveyed`         | The survey email was sent.                                                                                                                                                                    |
+| `retrying`         | Text or Resend had a temporary error; the conversation is retried on the next check. An `error` ending in `HTTP 401` means the Text token or the Resend key is wrong: fix `.env` and restart. |
+| `failed`           | Text or Resend refused the request and retrying won't help; the conversation is dropped. `error` names the API and the status.                                                                |
+| `saved`            | A customer submitted a score, and it was saved to Text.                                                                                                                                       |
+| `save_failed`      | Saving the score to Text failed; the customer is asked to try again.                                                                                                                          |
+| `unsubscribed`     | A customer unsubscribed.                                                                                                                                                                      |
+| `startup_failed`   | A setting is missing or invalid, or a CSAT property doesn't exist.                                                                                                                            |
+| `check_failed`     | A queue check failed unexpectedly; the next check runs as usual.                                                                                                                              |
+| `request_failed`   | A request to the service failed unexpectedly and got HTTP `500`.                                                                                                                              |
 
 Logs carry chat, thread and customer IDs, but never emails, tokens or comments.
 
@@ -164,12 +165,11 @@ Logs carry chat, thread and customer IDs, but never emails, tokens or comments.
 | `PUBLIC_URL`            | Yes      | —                                  | Public HTTPS address of the service, used in the email links.                                                       |
 | `SURVEY_DELAY`          | No       | `30m`                              | Wait after a conversation ends before checking for a rating. Use `s`, `m` or `h`.                                   |
 | `SURVEY_FREQUENCY_DAYS` | No       | `30`                               | Don't survey the same customer again within this many days. `0` turns the limit off.                                |
-| `LINK_TTL_DAYS`         | No       | `30`                               | How long the links in a survey email stay valid.                                                                    |
+| `LINK_TTL_DAYS`         | No       | `30`                               | How long the links in a survey email stay valid. At least `1`.                                                      |
 | `DRY_RUN`               | No       | `false`                            | `true` logs which conversations would be surveyed, sends no email and writes nothing to Text.                       |
 | `HOST_PORT`             | No       | `8080`                             | Port Docker Compose binds on your machine.                                                                          |
 | `PORT`                  | No       | `8080`                             | Port the service listens on inside the container. Docker Compose sets it.                                           |
 | `STATE_FILE`            | No       | `/data/state.json`                 | Where the service keeps queued conversations, sent surveys and unsubscribes.                                        |
-| `SCHEDULER_INTERVAL`    | No       | `15s`                              | How often the service checks for conversations whose delay has passed. Between `1s` and `1h`.                       |
 | `TEXT_API_URL`          | No       | `https://api.livechatinc.com/v3.6` | Agent Chat API base URL.                                                                                            |
 | `TEXT_CDP_URL`          | No       | `https://api.text.com/cdp`         | Customer Data Platform API base URL.                                                                                |
 | `RESEND_API_URL`        | No       | `https://api.resend.com`           | Resend API base URL.                                                                                                |
@@ -180,7 +180,7 @@ The three API URL variables exist so the tests can use local mock servers. Leave
 
 - **State is one JSON file**, written by one process. Queued conversations, sent surveys and unsubscribes live there. A production service needs a database and a job queue, and more than one instance would need shared state.
 - **The state file keeps customer emails with no expiry.** Each sent survey stores the customer's email, so the unsubscribe link keeps working, and the unsubscribe list stores emails. Nothing is deleted automatically: protect the file and delete old entries according to your data retention rules.
-- **Retries are simple.** A temporary error is retried every `SCHEDULER_INTERVAL` without backoff, and a permanent error drops the conversation.
+- **Retries are simple.** A temporary error is retried on the next queue check, every 15 seconds, without backoff, and a permanent error drops the conversation.
 - **The CSAT properties hold the latest answer only.** Store answers elsewhere if you need a history per chat.
 - **Survey scores don't appear in Text's rating reports.** Text's own rating is thumbs up or down and is set by the customer, so the survey uses separate properties.
 - **Consent is your responsibility.** The customer's email and the thread ID go to Resend to deliver the email, and the score, comment and chat ID are saved in Text. Check whether you need consent or another lawful basis to send these emails where your customers are. This isn't legal advice. Every email has an unsubscribe link and a one-click `List-Unsubscribe` header.
@@ -197,6 +197,23 @@ npm run typecheck
 ```
 
 To run the service without Docker, set `STATE_FILE=./data/state.json` in `.env` and run `npm start`, which loads `.env`.
+
+The code follows the flow:
+
+| File                        | What it does                                                                            |
+| --------------------------- | --------------------------------------------------------------------------------------- |
+| `src/main.ts`               | Starts the service: routes requests and checks the queue every 15 seconds.              |
+| `src/webhook.ts`            | Receives the `chat_deactivated` webhook and queues the conversation.                    |
+| `src/survey.ts`             | After the delay, checks each queued conversation and sends the survey, or logs why not. |
+| `src/email.ts`              | Builds the survey email and sends it through Resend.                                    |
+| `src/links.ts`              | Signs and checks the score and unsubscribe links.                                       |
+| `src/rating.ts`             | Shows the rating page, and saves the submitted answer to Text.                          |
+| `src/unsubscribe.ts`        | Handles the unsubscribe link.                                                           |
+| `src/text-api.ts`           | Calls the Text APIs: `get_chat` and the customer properties.                            |
+| `src/pages.ts`              | The HTML pages.                                                                         |
+| `src/state.ts`              | The JSON state file.                                                                    |
+| `src/config.ts`             | Reads the settings from `.env`.                                                         |
+| `src/app.ts`, `src/http.ts` | Shared types and small HTTP helpers.                                                    |
 
 ## License
 

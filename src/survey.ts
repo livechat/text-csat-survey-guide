@@ -1,84 +1,62 @@
-import type { Config } from "./config.ts";
-import { HttpError, isPermanent } from "./http.ts";
-import type { Log } from "./log.ts";
-import type { State } from "./state.ts";
-import type { ChatInfo } from "./text.ts";
+import type { App } from "./app.ts";
+import { sendSurveyEmail } from "./email.ts";
+import { HttpError } from "./http.ts";
+import { getChat } from "./text-api.ts";
 
-export type SkipReason = "rated" | "no_email" | "unsubscribed" | "recently_surveyed";
+const day = 86_400_000;
 
-export function decide(chat: ChatInfo, state: State, nowMs: number, frequencyDays: number): SkipReason | null {
-  if (chat.rated) return "rated";
-  if (!chat.customerId || !chat.email) return "no_email";
-  if (state.unsubscribed.includes(chat.email)) return "unsubscribed";
-  const last = state.customers[chat.customerId]?.lastSurveyedAt;
-  if (last !== undefined && nowMs - last < frequencyDays * 86_400_000) return "recently_surveyed";
-  return null;
-}
-
-export type Deps = {
-  cfg: Config;
-  state: State;
-  save: () => Promise<void>;
-  log: Log;
-  getChat: (chatId: string, threadId: string) => Promise<ChatInfo>;
-  sendSurvey: (threadId: string, email: string, dueAt: number) => Promise<void>;
-};
-
-// One scheduler tick: check every closed thread whose delay has passed, then survey it or log why not.
-export async function processDue(deps: Deps, nowMs: number): Promise<void> {
-  const { cfg, state, log } = deps;
-  let changed = false;
-
-  for (const [threadId, { chatId, dueAt }] of Object.entries(state.pending)) {
-    if (dueAt > nowMs) continue;
-
-    const done = (msg: string, fields: Record<string, unknown>) => {
-      log(msg, { chat_id: chatId, thread_id: threadId, ...fields });
-      delete state.pending[threadId];
-      changed = true;
-    };
-    // Transient errors keep the thread pending; the idempotency key makes the retried send safe.
-    const failed = (reason: string, err: unknown) => {
-      const status = err instanceof HttpError ? err.status : undefined;
-      if (isPermanent(err)) done("skipped", { reason, status });
-      else log("retrying", { chat_id: chatId, thread_id: threadId, status, error: err instanceof HttpError ? undefined : String(err) });
-    };
-
-    let chat: ChatInfo;
-    try {
-      chat = await deps.getChat(chatId, threadId);
-    } catch (err) {
-      failed("fetch_failed", err);
-      continue;
-    }
-
-    const reason = decide(chat, state, nowMs, cfg.frequencyDays);
-    if (reason) {
-      done("skipped", { reason });
-      continue;
-    }
-    const customerId = chat.customerId!;
-    const email = chat.email!;
-
-    if (cfg.dryRun) {
-      done("would_survey", { customer_id: customerId });
-      continue;
-    }
+// Runs every 15 seconds (see main.ts). Each queued conversation whose SURVEY_DELAY has passed is
+// checked once: it gets a survey email, or the log says why not. Then it leaves the queue, unless
+// a temporary error means it should be tried again on the next run.
+export async function sendDueSurveys(app: App, now = Date.now()): Promise<void> {
+  for (const [threadId, { chatId, dueAt }] of Object.entries(app.state.pending)) {
+    if (dueAt > now) continue;
 
     try {
-      await deps.sendSurvey(threadId, email, dueAt);
+      await surveyConversation(app, chatId, threadId, dueAt, now);
     } catch (err) {
-      // 409: Resend already has a send with this idempotency key (one still in progress, or one sent
-      // before a restart). Record the survey so the customer's links work and no second email goes out.
-      if (!(err instanceof HttpError && err.status === 409)) {
-        failed("send_failed", err);
+      if (canRetry(err)) {
+        app.log("retrying", { chat_id: chatId, thread_id: threadId, error: String(err) });
         continue;
       }
+      app.log("failed", { chat_id: chatId, thread_id: threadId, error: String(err) });
     }
-    state.surveys[threadId] = { chatId, customerId, email, sentAt: nowMs, dueAt };
-    state.customers[customerId] = { lastSurveyedAt: nowMs };
-    done("surveyed", { customer_id: customerId });
-  }
 
-  if (changed) await deps.save();
+    delete app.state.pending[threadId];
+    app.save();
+  }
+}
+
+async function surveyConversation(app: App, chatId: string, threadId: string, dueAt: number, now: number) {
+  const { config, state, log } = app;
+  const ids = { chat_id: chatId, thread_id: threadId };
+  const skip = (reason: string) => log("skipped", { ...ids, reason });
+
+  const chat = await getChat(config, chatId, threadId);
+  if (chat.rated) return skip("rated");
+  if (!chat.customerId || !chat.email) return skip("no_email");
+  if (state.unsubscribed.includes(chat.email)) return skip("unsubscribed");
+  const lastSurveyed = state.customers[chat.customerId]?.lastSurveyedAt ?? 0;
+  if (now - lastSurveyed < config.frequencyDays * day) return skip("recently_surveyed");
+
+  if (config.dryRun) return log("would_survey", { ...ids, customer_id: chat.customerId });
+
+  try {
+    await sendSurveyEmail(config, threadId, chat.email, dueAt);
+  } catch (err) {
+    // 409: Resend already took a send with this conversation's Idempotency-Key, for example one
+    // that was in progress when the service restarted. The email went out, so record the survey.
+    if (!(err instanceof HttpError && err.status === 409)) throw err;
+  }
+  state.surveys[threadId] = { chatId, customerId: chat.customerId, email: chat.email, sentAt: now };
+  state.customers[chat.customerId] = { lastSurveyedAt: now };
+  log("surveyed", { ...ids, customer_id: chat.customerId });
+}
+
+// Worth trying again on the next run: network errors, timeouts (408), rate limits (429), server
+// errors (5xx), and a wrong API key (401), which can be fixed in .env. Other answers, such as an
+// unknown chat or an address Resend refuses, won't change.
+function canRetry(err: unknown): boolean {
+  if (!(err instanceof HttpError)) return true;
+  return [401, 408, 429].includes(err.status) || err.status >= 500;
 }

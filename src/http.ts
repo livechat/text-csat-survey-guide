@@ -1,53 +1,56 @@
-// Errors carry the path and status only: never the token, the request or the response body,
-// which can hold customer data.
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+// An API answered with an error status. The message holds the path and the status only, never
+// the response body, which can contain customer data.
 export class HttpError extends Error {
   status: number;
-  path: string;
-  notJson: boolean;
 
-  constructor(path: string, status: number, notJson = false) {
-    let message = `${path}: HTTP ${status}`;
-    if (status === 0) message = `${path}: request failed`;
-    if (notJson) message = `${path}: HTTP ${status} response is not JSON`;
-    super(message);
+  constructor(url: string, status: number) {
+    super(`${new URL(url).pathname}: HTTP ${status}`);
     this.status = status;
-    this.path = path;
-    this.notJson = notJson;
   }
 }
 
-// Errors that retrying won't fix: a redirect or a success response that isn't JSON (usually a wrong
-// base URL), and a 4xx such as an unknown chat or a bad address. Not 401: once the API key in .env is
-// fixed, the conversation can still get its survey. Not 408 or 429: a timeout or rate limit passes.
-export function isPermanent(err: unknown): boolean {
-  if (!(err instanceof HttpError)) return false;
-  if (err.notJson || (err.status >= 300 && err.status < 400)) return true;
-  return err.status >= 400 && err.status < 500 && ![401, 408, 429].includes(err.status);
+// Sends a JSON POST request to an API and returns its JSON answer.
+export async function postJson<T>(
+  url: string,
+  authorization: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Promise<T> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { authorization, "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+    // A redirect becomes an error instead of sending the request body, with customer data, to another address.
+    redirect: "manual",
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new HttpError(url, response.status);
+  const text = await response.text();
+  return JSON.parse(text || "{}");
 }
 
-export async function postJson(url: string, auth: string, body: unknown, headers: Record<string, string> = {}): Promise<unknown> {
-  const path = new URL(url).pathname;
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: { authorization: auth, "content-type": "application/json", ...headers },
-      body: JSON.stringify(body),
-      redirect: "manual",
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch {
-    throw new HttpError(path, 0);
+// Webhooks and the rating form are small. Anyone can send a request, so stop reading at 64 KiB
+// (and return null) rather than fill the memory with a huge one.
+const maxBodySize = 64 * 1024;
+
+export async function readBody(request: IncomingMessage): Promise<string | null> {
+  request.setEncoding("utf8");
+  let body = "";
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > maxBodySize) return null;
   }
-  if (!res.ok) {
-    await res.body?.cancel();
-    throw new HttpError(path, res.status);
-  }
-  const text = await res.text();
-  try {
-    return text ? JSON.parse(text) : {};
-  } catch {
-    // JSON.parse quotes the text it failed on, so its error would put the body in the logs.
-    throw new HttpError(path, res.status, true);
-  }
+  return body;
+}
+
+export function sendHtml(response: ServerResponse, status: number, html: string) {
+  response.writeHead(status, { "content-type": "text/html; charset=utf-8" });
+  response.end(html);
+}
+
+export function sendStatus(response: ServerResponse, status: number) {
+  response.writeHead(status);
+  response.end();
 }

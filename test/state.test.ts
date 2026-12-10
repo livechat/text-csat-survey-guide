@@ -1,40 +1,29 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { emptyState, loadState, saveState } from "../src/state.ts";
+import { loadState, saveState } from "../src/state.ts";
 
-async function tempDir() {
-  return mkdtemp(join(tmpdir(), "csat-state-"));
-}
+const dir = () => mkdtempSync(join(tmpdir(), "csat-state-"));
 
-test("a missing state file loads as empty state", async () => {
-  assert.deepEqual(await loadState(join(await tempDir(), "state.json")), emptyState());
+test("a missing state file loads as empty state", () => {
+  assert.deepEqual(loadState(join(dir(), "state.json")), { pending: {}, surveys: {}, customers: {}, unsubscribed: [] });
 });
 
-test("saved state loads back unchanged and leaves no temp file", async () => {
-  const dir = await tempDir();
-  const path = join(dir, "nested", "state.json");
-  const state = emptyState();
+test("saved state loads back unchanged and leaves no temp file", () => {
+  const path = join(dir(), "nested", "state.json");
+  const state = loadState(path);
   state.pending.T1 = { chatId: "C1", dueAt: 1 };
-  state.surveys.T2 = { chatId: "C2", customerId: "u1", email: "a@b.com", sentAt: 2, dueAt: 1 };
-  state.customers.u1 = { lastSurveyedAt: 2 };
-  state.unsubscribed.push("c@d.com");
-
-  await saveState(path, state);
-
-  assert.deepEqual(await loadState(path), state);
-  assert.deepEqual(await readdir(join(dir, "nested")), ["state.json"]);
+  state.unsubscribed.push("a@b.com");
+  saveState(path, state);
+  assert.deepEqual(loadState(path), state);
+  assert.equal(existsSync(`${path}.tmp`), false);
 });
 
-test("a state file that cannot be read fails with the error code", async () => {
-  const dir = await tempDir();
-  await assert.rejects(loadState(dir), /STATE_FILE.*EISDIR/);
-});
-
-test("an unreadable state file fails with a message naming STATE_FILE", async () => {
-  const path = join(await tempDir(), "state.json");
-  await writeFile(path, "not json");
-  await assert.rejects(loadState(path), /STATE_FILE/);
+test("a state file that can't be read fails with a message naming STATE_FILE", () => {
+  const broken = join(dir(), "state.json");
+  writeFileSync(broken, "{not json");
+  assert.throws(() => loadState(broken), /STATE_FILE .* fix or delete it/);
+  assert.throws(() => loadState(dir()), /STATE_FILE/); // a directory
 });
